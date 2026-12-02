@@ -102,10 +102,12 @@ Shader "Scene/Doorway Mist"
                     * (1.0 - smoothstep(23.0, 39.0, along));
                 float laneDensity = lerp(1.0, 0.085, lane);
 
-                // Ease the mist out inside the building shell and at the outer perimeter.
+                // Ease the mist out inside the building shell, along the west road, and at the outer perimeter.
                 float shell = max(max(-p.x - 12.0, p.x - 8.0), max(-p.y - 8.0, p.y - 9.0));
                 shell = max(shell, (p.x - p.y - 12.2) * 0.707107);
                 float outside = lerp(0.13, 1.0, smoothstep(-0.75, 0.55, shell));
+                float roadClear = smoothstep(-24.0, -22.5, p.x) * (1.0 - smoothstep(-17.0, -15.5, p.x));
+                float roadDensity = lerp(1.0, 0.28, roadClear);
                 float extent = 1.0 - smoothstep(35.0, 46.0, length(p - float2(1.0, -3.0)) + 2.4 * (bank - 0.5));
                 float height = exp(-max(0.0, h) * 0.67) * (1.0 - smoothstep(1.60, 2.31, h));
 
@@ -113,7 +115,7 @@ Shader "Scene/Doorway Mist"
                 float nearFade = smoothstep(0.17, 1.25, viewDistance);
 
                 half alpha = (_Density * _LayerScale * (0.055h + 0.27h * density))
-                    * (half)(height * extent * laneDensity * outside * nearFade);
+                    * (half)(height * extent * laneDensity * roadDensity * outside * nearFade);
 
                 half3 col = _MistColor.rgb * lerp(0.73h, 1.13h, cloud);
                 return half4(col, saturate(alpha));
