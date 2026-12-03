@@ -16,6 +16,7 @@ Shader "Custom/GhostDancerURP"
         _HaloOpacity("Outer Aura Opacity", Range(0.0, 1.0)) = 0.22
         _AuraSpread("Aura Spread (Texels)", Range(0.5, 12.0)) = 5.0
         _BottomFade("Feet Mist Fade", Range(0.0, 1.0)) = 0.45
+        _BottomFadeRange("Feet Mist Fade Range (UV)", Vector) = (0.22, 0.31, 0, 0)
         _WaveAmplitude("Ethereal Wave Amplitude", Range(0.0, 0.01)) = 0.0018
         _WaveFrequency("Ethereal Wave Frequency", Range(1.0, 40.0)) = 18.0
         _WaveSpeed("Ethereal Wave Speed", Range(0.0, 10.0)) = 2.0
@@ -75,6 +76,7 @@ Shader "Custom/GhostDancerURP"
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 float4 _ContentRect;
+                float4 _BottomFadeRange;
                 half4  _GhostTint;
                 half4  _RimColor;
                 half   _GhostOpacity;
@@ -177,9 +179,9 @@ Shader "Custom/GhostDancerURP"
                 half3 haloCol = rimGlow * 0.75h;
                 half3 finalRGB = lerp(haloCol, bodyCol, saturate(tex.a * 1.5h));
 
-                // Subtle vertical shimmer + soft mist fade near the feet (v ~ 0.24..0.32 in 1:1 RT)
+                // Subtle vertical shimmer and a soft mist fade near the feet.
                 half pulse = 1.0h - _FlickerAmount * (0.5h + 0.5h * sin(_Time.y * _FlickerSpeed + input.uv.y * 8.0h));
-                half footMask = smoothstep(0.22h, 0.31h, (half)input.uv.y);
+                half footMask = smoothstep(_BottomFadeRange.x, _BottomFadeRange.y, input.uv.y);
                 half bottomMask = lerp(1.0h, footMask, _BottomFade);
 
                 half bodyAlpha = tex.a * _GhostOpacity;
