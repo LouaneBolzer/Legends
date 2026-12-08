@@ -9,7 +9,8 @@ public sealed class TheaterStory : MonoBehaviour
 {
     AudioSource music;
     VideoPlayer dancer;
-    bool finished;
+    int completedPasses;
+    bool playbackFailed;
     bool ending;
     Transform crown;
     Material gold;
@@ -37,7 +38,13 @@ public sealed class TheaterStory : MonoBehaviour
     IEnumerator Start()
     {
         dancer = GetComponent<VideoPlayer>();
-        if (dancer) dancer.Play();
+        if (dancer)
+        {
+            dancer.isLooping=true;
+            dancer.loopPointReached+=CompleteDance;
+            dancer.errorReceived+=VideoError;
+            dancer.Play();
+        }
         while (!(viewer=Camera.main)) yield return null;
         presence=new GameObject("Player body and sound").AddComponent<TheaterPresence>();
         presence.Setup(viewer,dancer);
@@ -53,7 +60,7 @@ public sealed class TheaterStory : MonoBehaviour
         music.Play();
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogColor = new Color(.13f,.16f,.21f);
+        RenderSettings.fogColor = new Color(.105f,.076f,.15f);
         RenderSettings.fogDensity = dancer ? .028f : .014f;
         if (!dancer)
         {
@@ -80,36 +87,30 @@ public sealed class TheaterStory : MonoBehaviour
         {wait+=Time.deltaTime;yield return null;}
         for(float t=0;t<1;t+=Time.deltaTime/.65f){entry.Tint(Color.black,1-t);yield return null;}
         Destroy(entry.gameObject);
-        dancer.isLooping = false;
-        dancer.loopPointReached += CompleteDance;
-        dancer.errorReceived += VideoError;
-        float elapsed = 0;
-        while (!finished)
+        var screen=GetComponent<Renderer>();
+        var fog=TheaterVeil.Create(viewer);
+        Color fogColor=RenderSettings.fogColor;
+        float cover=0;
+        fog.Tint(fogColor,0);
+        while(completedPasses<2 && !playbackFailed)
         {
-            elapsed += Time.deltaTime;
-            RenderSettings.fogDensity = Mathf.Lerp(.028f,.055f,Mathf.Clamp01(elapsed / Mathf.Max(1,(float)dancer.length)));
-            if (elapsed > (dancer.length > 0 ? dancer.length + 12 : 90)) break;
+            if(completedPasses==1 && dancer.length>0)
+            {
+                float phase=(float)(dancer.time/dancer.length);
+                cover=Mathf.Max(cover,Mathf.SmoothStep(0,1,Mathf.InverseLerp(.58f,.92f,phase)));
+                fog.Tint(fogColor,cover);
+                RenderSettings.fogDensity=Mathf.Lerp(.028f,.40f,cover);
+            }
             yield return null;
         }
         music.Stop();
-        yield return new WaitForSeconds(3);
-        var screen = GetComponent<Renderer>();
-        var fog=TheaterVeil.Create(viewer);
-        Color fogColor=RenderSettings.fogColor;
-        for(float t=0;t<1;t+=Time.deltaTime/5)
-        {
-            float density=Mathf.SmoothStep(0,1,t);
-            RenderSettings.fogDensity=Mathf.Lerp(.055f,.45f,density);
-            fog.Tint(fogColor,density);
-            yield return null;
-        }
         fog.Tint(fogColor,1);
         yield return null;
         screen.enabled=false;
         dancer.Stop();
         var deck=GameObject.Find("Stage deck").GetComponent<Collider>().bounds;
         BuildCrown(new Vector3(transform.position.x,deck.max.y+.012f,transform.position.z));
-        crown.GetComponent<XRGrabInteractable>().enabled=false;
+        crown.GetComponent<XRSimpleInteractable>().enabled=false;
         yield return new WaitForSeconds(1);
         var stageLights = FindObjectsByType<Light>();
         var levels = System.Array.ConvertAll(stageLights, light => light.intensity);
@@ -142,24 +143,31 @@ public sealed class TheaterStory : MonoBehaviour
             }
             break;
         }
-        var ambient=RenderSettings.ambientLight;
-        RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Flat;
+        RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Trilight;
         var night = RenderSettings.fogColor;
         for (float elapsedDawn = 0; ; elapsedDawn += Time.deltaTime)
         {
             float t = Mathf.SmoothStep(0,1,elapsedDawn / 14);
             sun.transform.rotation = Quaternion.Euler(4 + 30*t,-55,0);
             sun.intensity = 1.45f*t;
-            RenderSettings.ambientLight=Color.Lerp(ambient,new Color(.72f,.67f,.60f),t);
-            fog.Tint(Color.Lerp(night,new Color(.85f,.74f,.60f),t),1-t);
+            Color ember=new Color(.94f,.33f,.09f);
+            Color goldLight=new Color(1,.84f,.45f);
+            Color horizon=Color.Lerp(Color.Lerp(night,ember,Mathf.Clamp01(t*3)),goldLight,Mathf.InverseLerp(.35f,1,t));
+            RenderSettings.ambientGroundColor=Color.Lerp(night,horizon,Mathf.Clamp01(t*4));
+            RenderSettings.ambientEquatorColor=Color.Lerp(night,horizon,Mathf.InverseLerp(.08f,.75f,t));
+            RenderSettings.ambientSkyColor=Color.Lerp(night,goldLight,Mathf.InverseLerp(.24f,1,t));
+            sun.color=horizon;
+            float clear=Mathf.SmoothStep(0,1,Mathf.Clamp01(elapsedDawn/3.5f));
+            fog.Tint(horizon,1-clear);
             foreach(var beam in windows)
             {
-                beam.transform.rotation=Quaternion.LookRotation(new Vector3(-1,-.12f-.55f*t,.23f));
+                beam.transform.rotation=Quaternion.LookRotation(new Vector3(-1,-.85f+.65f*t,.23f));
+                beam.color=horizon;
                 beam.intensity=8*t;
                 beam.transform.parent.GetComponent<Renderer>().sharedMaterial.color=Color.Lerp(night,new Color(1,.86f,.66f),t);
             }
-            RenderSettings.fogDensity = Mathf.Lerp(.45f,.008f,t);
-            RenderSettings.fogColor = Color.Lerp(night,new Color(.78f,.69f,.57f),t);
+            RenderSettings.fogDensity = Mathf.Lerp(.40f,.008f,clear);
+            RenderSettings.fogColor = horizon;
             for (int i=0;i<stageLights.Length;i++)
                 if (stageLights[i]) stageLights[i].intensity = levels[i]*(1-t);
             if (t >= 1) break;
@@ -167,11 +175,11 @@ public sealed class TheaterStory : MonoBehaviour
         }
         Destroy(fog.gameObject);
         daylight=true;
-        crown.GetComponent<XRGrabInteractable>().enabled=true;
+        crown.GetComponent<XRSimpleInteractable>().enabled=true;
     }
 
-    void CompleteDance(VideoPlayer source) => finished = true;
-    void VideoError(VideoPlayer source,string message) => finished = true;
+    void CompleteDance(VideoPlayer source) => completedPasses++;
+    void VideoError(VideoPlayer source,string message) => playbackFailed = true;
 
     void BuildCrown(Vector3 location)
     {
@@ -196,24 +204,10 @@ public sealed class TheaterStory : MonoBehaviour
         var body = crown.gameObject.AddComponent<Rigidbody>();
         body.isKinematic = true;
         body.useGravity = false;
-        var grab = crown.gameObject.AddComponent<XRGrabInteractable>();
+        var grab = crown.gameObject.AddComponent<XRSimpleInteractable>();
         grab.colliders.Clear();
         grab.colliders.Add(box);
-        Transform lastGrip=null;
-        grab.selectEntered.AddListener(args =>
-        {
-            lastGrip=args.interactorObject.GetAttachTransform(grab);
-            BeginEnding();
-        });
-        grab.selectExited.AddListener(args =>
-        {
-            if(ending && lastGrip && crown && !grab.isSelected)
-            {
-                body.isKinematic=true;
-                crown.SetParent(lastGrip,true);
-                crown.localPosition=Vector3.zero;
-            }
-        });
+        grab.selectEntered.AddListener(args=>BeginEnding());
     }
 
     void Update()
@@ -229,8 +223,6 @@ public sealed class TheaterStory : MonoBehaviour
             Vector3.Angle(cam.forward,crown.position-cam.position)<25 &&
             Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame)
         {
-            crown.SetParent(presence.RightHand);
-            crown.localPosition = new Vector3(0,.022f,.015f);
             BeginEnding();
         }
     }
@@ -243,23 +235,35 @@ public sealed class TheaterStory : MonoBehaviour
     IEnumerator End()
     {
         ending = true;
-        yield return new WaitForSeconds(4);
+        OverlayActive=true;
+        var start=crown.position;
+        var rotation=crown.rotation;
+        for(float elapsed=0;elapsed<4.8f;elapsed+=Time.deltaTime)
+        {
+            presence.Cradle(crown,Mathf.SmoothStep(0,1,Mathf.Clamp01(elapsed/.8f)),start,rotation);
+            yield return null;
+        }
         var cam = Camera.main;
         if (!cam) yield break;
         var canvas = new GameObject("Curtain call",typeof(Canvas)).GetComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
         canvas.transform.SetParent(cam.transform,false);
-        canvas.transform.localPosition = Vector3.forward*Mathf.Max(.5f,cam.nearClipPlane+.1f);
-        canvas.transform.localScale = Vector3.one*.001f;
+        canvas.transform.localPosition = Vector3.forward*(cam.nearClipPlane+.025f);
+        canvas.transform.localScale = Vector3.one*(canvas.transform.localPosition.z*.002f);
         var panel = new GameObject("Fade",typeof(UnityEngine.UI.Image)).GetComponent<UnityEngine.UI.Image>();
         panel.transform.SetParent(canvas.transform,false);
         panel.rectTransform.sizeDelta = new Vector2(10000,10000);
         for (float t=0;t<1;t+=Time.deltaTime/2)
         {
+            presence.Cradle(crown,1,start,rotation);
             panel.color = new Color(0,0,0,t);
             yield return null;
         }
         panel.color = Color.black;
+        crown.gameObject.SetActive(false);
+        presence.HideVisitor();
+        canvas.transform.localPosition=Vector3.forward*.85f;
+        canvas.transform.localScale=Vector3.one*.0012f;
         var words = new GameObject("Final words",typeof(UnityEngine.UI.Text)).GetComponent<UnityEngine.UI.Text>();
         words.transform.SetParent(canvas.transform,false);
         words.rectTransform.sizeDelta = new Vector2(600,180);
@@ -274,15 +278,21 @@ public sealed class TheaterStory : MonoBehaviour
         yield return new WaitForSeconds(1);
         words.text = "Phi Nang Rum\n\nLouane Bolzer and Quentin Moenner";
         yield return new WaitForSeconds(3);
-        var button=GameObject.CreatePrimitive(PrimitiveType.Cube);
-        button.name="Replay experience";
+        var button=new GameObject("Replay experience",typeof(RectTransform),typeof(TheaterReplayButton));
+        var pill=button.GetComponent<TheaterReplayButton>();
         button.transform.SetParent(canvas.transform,false);
         button.transform.localPosition=new Vector3(0,-95,-8);
-        button.transform.localScale=new Vector3(210,50,5);
+        pill.rectTransform.sizeDelta=new Vector2(192,52);
+        Color ivory=new Color(.94f,.90f,.80f);
+        pill.color=ivory;
+        button.AddComponent<BoxCollider>().size=new Vector3(192,52,5);
         var replay=button.AddComponent<XRSimpleInteractable>();
+        replay.hoverEntered.AddListener(args=>pill.color=Color.white);
+        replay.hoverExited.AddListener(args=>pill.color=ivory);
         replay.selectEntered.AddListener(args=>Replay());
         var label=Instantiate(words,canvas.transform);
         label.transform.localPosition=new Vector3(0,-95,-14);
+        label.fontSize=23;
         label.text="Replay";
         label.color=Color.black;
         while(true)
