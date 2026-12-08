@@ -156,6 +156,10 @@ Shader "Custom/GhostDancerURP"
                 float2 off2 = texel * _AuraSpread;
                 half a1 = SampleAlpha(uv + float2( off1.x,  off1.y));
                 half a2 = SampleAlpha(uv + float2(-off1.x,  off1.y));
+            #if defined(SHADER_API_MOBILE)
+                half avgAlpha = (a1 + a2) * 0.5h;
+                half minAlpha = min(a1, a2);
+            #else
                 half a3 = SampleAlpha(uv + float2( off2.x, -off2.y));
                 half a4 = SampleAlpha(uv + float2(-off2.x, -off2.y));
                 half a5 = SampleAlpha(uv + float2( off2.x,  off2.y));
@@ -163,6 +167,8 @@ Shader "Custom/GhostDancerURP"
 
                 half avgAlpha = (a1 + a2 + a3 + a4 + a5 + a6) / 6.0h;
                 half minAlpha = min(min(a1, a2), min(a3, a4));
+
+            #endif
 
                 half innerEdge = saturate((tex.a - minAlpha) * 0.85h);
                 half outerHalo = saturate(avgAlpha - tex.a);
