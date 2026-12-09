@@ -8,6 +8,7 @@ public sealed class TheaterPresence : MonoBehaviour
     readonly Transform[] hands = new Transform[2], upper = new Transform[2], lower = new Transform[2];
     readonly AudioClip[] contacts = new AudioClip[3];
     Transform head, body;
+    MeshRenderer[] cradleRenderers;
     AudioSource steps;
     Vector3 previous;
     float distance;
@@ -96,9 +97,16 @@ public sealed class TheaterPresence : MonoBehaviour
 
     public void Cradle(Transform crown,float t,Vector3 start,Quaternion rotation)
     {
-        Vector3 target=head.TransformPoint(new Vector3(0,-.27f,.48f));
         var upright=Quaternion.Euler(0,head.eulerAngles.y,0);
+        // Keep the entire upright headdress in front of the eyes even when looking steeply down.
+        Vector3 target=head.position+upright*new Vector3(0,-.36f,.56f);
         crown.SetPositionAndRotation(Vector3.Lerp(start,target,t),Quaternion.Slerp(rotation,upright,t));
+        // An XR user may lean directly over the pickup. Suppress only the crown mesh
+        // while its swept volume enters the stereo near field.
+        if(cradleRenderers==null)cradleRenderers=crown.GetComponentsInChildren<MeshRenderer>();
+        Vector3 nearest=crown.position+Vector3.up*Mathf.Clamp(head.position.y-crown.position.y,0,.42f);
+        bool nearEyes=(head.position-nearest).sqrMagnitude<.27f*.27f;
+        foreach(var renderer in cradleRenderers)renderer.forceRenderingOff=nearEyes;
         for(int i=0;i<2;i++)
         {
             float side=i==0?-1:1;

@@ -88,30 +88,34 @@ public sealed class TheaterStory : MonoBehaviour
         for(float t=0;t<1;t+=Time.deltaTime/.65f){entry.Tint(Color.black,1-t);yield return null;}
         Destroy(entry.gameObject);
         var screen=GetComponent<Renderer>();
-        var fog=TheaterVeil.Create(viewer);
-        Color fogColor=RenderSettings.fogColor;
+        const float peakMist=.32f;
+        var mistProperties=new MaterialPropertyBlock();
+        float normalOpacity=screen.sharedMaterial.GetFloat("_GhostOpacity");
+        float normalHalo=screen.sharedMaterial.GetFloat("_HaloOpacity");
         float cover=0;
-        fog.Tint(fogColor,0);
         while(completedPasses<2 && !playbackFailed)
         {
             if(completedPasses==1 && dancer.length>0)
             {
                 float phase=(float)(dancer.time/dancer.length);
-                cover=Mathf.Max(cover,Mathf.SmoothStep(0,1,Mathf.InverseLerp(.58f,.92f,phase)));
-                fog.Tint(fogColor,cover);
-                RenderSettings.fogDensity=Mathf.Lerp(.028f,.40f,cover);
+                // Use the playback clock so a dropped video frame cannot extend the peak.
+                cover=Mathf.Max(cover,Mathf.SmoothStep(0,1,Mathf.InverseLerp(.48f,1f,phase)));
+                RenderSettings.fogDensity=Mathf.Lerp(.028f,peakMist,cover);
+                // Close observers can still see the floor; soften the silhouette in the last bank of mist.
+                float visibility=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.90f,.995f,phase));
+                mistProperties.SetFloat("_GhostOpacity",normalOpacity*visibility);
+                mistProperties.SetFloat("_HaloOpacity",normalHalo*visibility);
+                screen.SetPropertyBlock(mistProperties);
             }
             yield return null;
         }
         music.Stop();
-        fog.Tint(fogColor,1);
-        yield return null;
+        float revealDensity=RenderSettings.fogDensity;
         screen.enabled=false;
         dancer.Stop();
         var deck=GameObject.Find("Stage deck").GetComponent<Collider>().bounds;
         BuildCrown(new Vector3(transform.position.x,deck.max.y+.012f,transform.position.z));
         crown.GetComponent<XRSimpleInteractable>().enabled=false;
-        yield return new WaitForSeconds(1);
         var stageLights = FindObjectsByType<Light>();
         var levels = System.Array.ConvertAll(stageLights, light => light.intensity);
         var sun = new GameObject("Dawn sunlight").AddComponent<Light>();
@@ -157,8 +161,7 @@ public sealed class TheaterStory : MonoBehaviour
             RenderSettings.ambientEquatorColor=Color.Lerp(night,horizon,Mathf.InverseLerp(.08f,.75f,t));
             RenderSettings.ambientSkyColor=Color.Lerp(night,goldLight,Mathf.InverseLerp(.24f,1,t));
             sun.color=horizon;
-            float clear=Mathf.SmoothStep(0,1,Mathf.Clamp01(elapsedDawn/3.5f));
-            fog.Tint(horizon,1-clear);
+            float clear=Mathf.SmoothStep(0,1,Mathf.Clamp01(elapsedDawn/1.65f));
             foreach(var beam in windows)
             {
                 beam.transform.rotation=Quaternion.LookRotation(new Vector3(-1,-.85f+.65f*t,.23f));
@@ -166,14 +169,13 @@ public sealed class TheaterStory : MonoBehaviour
                 beam.intensity=8*t;
                 beam.transform.parent.GetComponent<Renderer>().sharedMaterial.color=Color.Lerp(night,new Color(1,.86f,.66f),t);
             }
-            RenderSettings.fogDensity = Mathf.Lerp(.40f,.008f,clear);
+            RenderSettings.fogDensity = Mathf.Lerp(revealDensity,.008f,clear);
             RenderSettings.fogColor = horizon;
             for (int i=0;i<stageLights.Length;i++)
                 if (stageLights[i]) stageLights[i].intensity = levels[i]*(1-t);
             if (t >= 1) break;
             yield return null;
         }
-        Destroy(fog.gameObject);
         daylight=true;
         crown.GetComponent<XRSimpleInteractable>().enabled=true;
     }
@@ -187,7 +189,10 @@ public sealed class TheaterStory : MonoBehaviour
         crown.position = location;
         gold = new Material(Shader.Find("Universal Render Pipeline/Lit"));
         gold.color = new Color(.95f,.59f,.13f);
-        gold.SetFloat("_Metallic",.52f);
+        gold.SetFloat("_Metallic",.25f);
+        gold.SetFloat("_Smoothness",.23f);
+        gold.SetFloat("_SpecularHighlights",0);
+        gold.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
         for (int i=0;i<11;i++)
         {
             var tier = GameObject.CreatePrimitive(PrimitiveType.Sphere);
@@ -199,6 +204,7 @@ public sealed class TheaterStory : MonoBehaviour
             Destroy(tier.GetComponent<Collider>());
         }
         var box = crown.gameObject.AddComponent<BoxCollider>();
+        box.isTrigger=true;
         box.center = Vector3.up*.21f;
         box.size = new Vector3(.3f,.42f,.3f);
         var body = crown.gameObject.AddComponent<Rigidbody>();
@@ -236,6 +242,7 @@ public sealed class TheaterStory : MonoBehaviour
     {
         ending = true;
         OverlayActive=true;
+        crown.GetComponent<Collider>().enabled=false;
         var start=crown.position;
         var rotation=crown.rotation;
         for(float elapsed=0;elapsed<4.8f;elapsed+=Time.deltaTime)
