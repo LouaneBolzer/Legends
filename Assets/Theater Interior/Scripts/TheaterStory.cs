@@ -18,8 +18,9 @@ public sealed class TheaterStory : MonoBehaviour
     Camera viewer;
     bool daylight;
     public static bool OverlayActive {get; private set;}
+    public static bool ReplayMenuActive {get; private set;}
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    static void ResetOverlay() => OverlayActive=false;
+    static void ResetOverlay() { OverlayActive=false; ReplayMenuActive=false; }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void Register()
@@ -225,9 +226,11 @@ public sealed class TheaterStory : MonoBehaviour
         }
         if (!daylight || !crown || ending || !Camera.main) return;
         var cam = Camera.main.transform;
+        bool desktopTrigger = !UnityEngine.XR.XRSettings.isDeviceActive && Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && Cursor.lockState == CursorLockMode.Locked;
+        bool pressE = Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame;
         if (Vector3.Distance(cam.position,crown.position)<2.4f &&
             Vector3.Angle(cam.forward,crown.position-cam.position)<25 &&
-            Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame)
+            (pressE || desktopTrigger))
         {
             BeginEnding();
         }
@@ -302,6 +305,7 @@ public sealed class TheaterStory : MonoBehaviour
         label.fontSize=23;
         label.text="Replay";
         label.color=Color.black;
+        ReplayMenuActive = true;
         while(true)
         {
             if(Keyboard.current!=null && Keyboard.current.enterKey.wasPressedThisFrame) {Replay();yield break;}

@@ -16,6 +16,7 @@ public sealed class TheaterDoorPortal : MonoBehaviour
     private XRSimpleInteractable interactable;
     private Transform head;
     private static bool loading;
+    public static bool IsTransitioning => loading;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetLoading()
@@ -39,10 +40,12 @@ public sealed class TheaterDoorPortal : MonoBehaviour
 
     private void Update()
     {
-        if (loading || TheaterStory.OverlayActive || !head || Mouse.current==null) return;
-        if(!Mouse.current.leftButton.wasPressedThisFrame) return;
-        var ray=new Ray(head.position,head.forward);
-        if(GetComponent<Collider>().Raycast(ray,out _,3)) Travel();
+        if (loading || TheaterStory.OverlayActive || !head) return;
+        bool clicked = Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && Cursor.lockState == CursorLockMode.Locked;
+        bool pressedE = Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame;
+        if (!clicked && !pressedE) return;
+        var ray = new Ray(head.position, head.forward);
+        if (GetComponent<Collider>().Raycast(ray, out _, 3.5f)) Travel();
     }
 
     private void OnSelected(SelectEnterEventArgs args)
