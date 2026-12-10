@@ -12,11 +12,23 @@ public sealed class TheaterStory : MonoBehaviour
     const float ClearedFogDensity = .008f;
     const float FogFadeSeconds = 7f;
     const float FogHoldSeconds = .65f;
+    static readonly float[] DisappearanceCues = { .21f, .43f, .65f };
 
     AudioSource music;
     GameObject performanceFog;
     Material performanceFogMaterial;
     VideoPlayer dancer;
+    Renderer danceScreen;
+    MaterialPropertyBlock originalProjection;
+    MaterialPropertyBlock projectionEffect;
+    Vector3 stageCenter;
+    float projectionOpacity;
+    float projectionHalo;
+    float projectionWave;
+    float repeatDip;
+    bool projectionIsAltered;
+    int stageSpot;
+    double danceTime;
     int completedPasses;
     double secondDanceStarted;
     bool playbackFailed;
@@ -50,6 +62,16 @@ public sealed class TheaterStory : MonoBehaviour
         dancer = GetComponent<VideoPlayer>();
         if (dancer)
         {
+            danceScreen = GetComponent<Renderer>();
+            stageCenter = transform.position;
+            originalProjection = new MaterialPropertyBlock();
+            projectionEffect = new MaterialPropertyBlock();
+            danceScreen.GetPropertyBlock(originalProjection);
+            danceScreen.GetPropertyBlock(projectionEffect);
+            var projection = danceScreen.sharedMaterial;
+            projectionOpacity = projection.GetFloat("_GhostOpacity");
+            projectionHalo = projection.GetFloat("_HaloOpacity");
+            projectionWave = projection.GetFloat("_WaveAmplitude");
             dancer.isLooping=true;
             dancer.loopPointReached+=CompleteDance;
             dancer.errorReceived+=VideoError;
@@ -97,9 +119,7 @@ public sealed class TheaterStory : MonoBehaviour
         {wait+=Time.deltaTime;yield return null;}
         for(float t=0;t<1;t+=Time.deltaTime/.65f){entry.Tint(Color.black,1-t);yield return null;}
         Destroy(entry.gameObject);
-        var screen=GetComponent<Renderer>();
-        while (completedPasses == 0 && !playbackFailed)
-            yield return null;
+        yield return BlendDanceRepeat();
 
         // Start near the end of the second pass. Drive opacity with its own clock
         // because the video clock can jump or wrap between rendered frames.
@@ -136,7 +156,7 @@ public sealed class TheaterStory : MonoBehaviour
 
         // Swap the dancer and chada while the foreground fog is opaque.
         music.Stop();
-        screen.enabled = false;
+        danceScreen.enabled = false;
         dancer.Stop();
         var deck=GameObject.Find("Stage deck").GetComponent<Collider>().bounds;
         BuildCrown(new Vector3(transform.position.x,deck.max.y+.012f,transform.position.z));
@@ -225,6 +245,77 @@ public sealed class TheaterStory : MonoBehaviour
         crown.GetComponent<XRSimpleInteractable>().enabled=true;
     }
 
+    IEnumerator BlendDanceRepeat()
+    {
+        const float fadeOutSeconds = .9f;
+        const float fadeInSeconds = .85f;
+        const float loopCoverSeconds = .12f;
+
+        while (completedPasses == 0 && !playbackFailed)
+        {
+            if (dancer.length > 0)
+            {
+                float remaining = (float)(dancer.length - danceTime);
+                repeatDip = Mathf.SmoothStep(0, 1, 1 - remaining / fadeOutSeconds);
+            }
+            yield return null;
+        }
+
+        // Keep the projection invisible during the hidden move back across the stage.
+        while (!playbackFailed && Time.realtimeSinceStartupAsDouble - secondDanceStarted < loopCoverSeconds)
+            yield return null;
+
+        for (float elapsed = 0; elapsed < fadeInSeconds && !playbackFailed; elapsed += Time.unscaledDeltaTime)
+        {
+            repeatDip = 1 - Mathf.SmoothStep(0, 1, elapsed / fadeInSeconds);
+            yield return null;
+        }
+        repeatDip = 0;
+    }
+
+    void UpdateDanceProjection()
+    {
+        double frameTime = dancer.frameRate > 0 ? dancer.frame / (double)dancer.frameRate : 0;
+        // A loop notification can arrive before the first frame of the new pass.
+        // Leave the clock at zero until that frame replaces the previous pass's final pose.
+        bool waitingForLoopFrame = completedPasses == 1 && danceTime == 0 && frameTime > dancer.length * .5;
+        if (!waitingForLoopFrame)
+            danceTime = System.Math.Max(danceTime, frameTime >= 0 ? frameTime : dancer.time);
+
+        int nextSpot = 0;
+        float dip = repeatDip;
+        foreach (float cue in DisappearanceCues)
+        {
+            float secondsFromCue = (float)(danceTime - dancer.length * cue);
+            if (secondsFromCue >= 0)
+                nextSpot++;
+            float cueDip = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.12f, .60f, Mathf.Abs(secondsFromCue)));
+            dip = Mathf.Max(dip, cueDip);
+        }
+
+        // Even if playback skips a cue frame, the position changes only on a hidden frame.
+        if (nextSpot != stageSpot)
+        {
+            stageSpot = nextSpot;
+            dip = 1;
+        }
+        transform.position = stageCenter + Vector3.right * (1.5f - stageSpot);
+
+        if (dip > 0)
+        {
+            projectionEffect.SetFloat("_GhostOpacity", projectionOpacity * (1 - dip));
+            projectionEffect.SetFloat("_HaloOpacity", projectionHalo * (1 - dip));
+            projectionEffect.SetFloat("_WaveAmplitude", projectionWave + Mathf.Sin(dip * Mathf.PI) * .0035f);
+            danceScreen.SetPropertyBlock(projectionEffect);
+            projectionIsAltered = true;
+        }
+        else if (projectionIsAltered)
+        {
+            danceScreen.SetPropertyBlock(originalProjection.isEmpty ? null : originalProjection);
+            projectionIsAltered = false;
+        }
+    }
+
     void SetPerformanceFog(float amount)
     {
         if (!performanceFog)
@@ -255,7 +346,11 @@ public sealed class TheaterStory : MonoBehaviour
     void CompleteDance(VideoPlayer source)
     {
         if (++completedPasses == 1)
+        {
+            danceTime = 0;
+            repeatDip = 1;
             secondDanceStarted = Time.realtimeSinceStartupAsDouble;
+        }
     }
     void VideoError(VideoPlayer source,string message) => playbackFailed = true;
 
@@ -294,8 +389,11 @@ public sealed class TheaterStory : MonoBehaviour
 
     void Update()
     {
-        if(dancer && viewer && GetComponent<Renderer>().enabled)
+        if (danceScreen && danceScreen.enabled && viewer)
         {
+            if (!playbackFailed && dancer.isPrepared && dancer.length > 0)
+                UpdateDanceProjection();
+
             Vector3 away=Vector3.ProjectOnPlane(transform.position-viewer.transform.position,Vector3.up);
             if(away.sqrMagnitude>.001f) transform.rotation=Quaternion.LookRotation(away);
         }
