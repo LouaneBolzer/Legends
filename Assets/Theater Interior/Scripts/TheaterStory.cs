@@ -7,9 +7,18 @@ using UnityEngine.XR.Interaction.Toolkit.Interactables;
 
 public sealed class TheaterStory : MonoBehaviour
 {
+    const float NightFogDensity = .028f;
+    const float PeakFogDensity = .15f;
+    const float ClearedFogDensity = .008f;
+    const float FogFadeSeconds = 7f;
+    const float FogHoldSeconds = .65f;
+
     AudioSource music;
+    GameObject performanceFog;
+    Material performanceFogMaterial;
     VideoPlayer dancer;
     int completedPasses;
+    double secondDanceStarted;
     bool playbackFailed;
     bool ending;
     Transform crown;
@@ -62,7 +71,7 @@ public sealed class TheaterStory : MonoBehaviour
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
         RenderSettings.fogColor = new Color(.105f,.076f,.15f);
-        RenderSettings.fogDensity = dancer ? .028f : .014f;
+        RenderSettings.fogDensity = dancer ? NightFogDensity : .014f;
         if (!dancer)
         {
             OverlayActive=true;
@@ -89,34 +98,71 @@ public sealed class TheaterStory : MonoBehaviour
         for(float t=0;t<1;t+=Time.deltaTime/.65f){entry.Tint(Color.black,1-t);yield return null;}
         Destroy(entry.gameObject);
         var screen=GetComponent<Renderer>();
-        const float peakMist=.32f;
-        var mistProperties=new MaterialPropertyBlock();
-        float normalOpacity=screen.sharedMaterial.GetFloat("_GhostOpacity");
-        float normalHalo=screen.sharedMaterial.GetFloat("_HaloOpacity");
-        float cover=0;
-        while(completedPasses<2 && !playbackFailed)
-        {
-            if(completedPasses==1 && dancer.length>0)
-            {
-                float phase=(float)(dancer.time/dancer.length);
-                // Use the playback clock so a dropped video frame cannot extend the peak.
-                cover=Mathf.Max(cover,Mathf.SmoothStep(0,1,Mathf.InverseLerp(.48f,1f,phase)));
-                RenderSettings.fogDensity=Mathf.Lerp(.028f,peakMist,cover);
-                // Close observers can still see the floor; soften the silhouette in the last bank of mist.
-                float visibility=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.90f,.995f,phase));
-                mistProperties.SetFloat("_GhostOpacity",normalOpacity*visibility);
-                mistProperties.SetFloat("_HaloOpacity",normalHalo*visibility);
-                screen.SetPropertyBlock(mistProperties);
-            }
+        while (completedPasses == 0 && !playbackFailed)
             yield return null;
+
+        // Start near the end of the second pass. Drive opacity with its own clock
+        // because the video clock can jump or wrap between rendered frames.
+        // Leave time to cover the last visible frame before the video reaches its end.
+        const float videoEndMargin = .25f;
+        double fogStart = secondDanceStarted
+            + System.Math.Max(dancer.length * .5, dancer.length - FogFadeSeconds - videoEndMargin);
+        while (completedPasses == 1 && !playbackFailed && Time.realtimeSinceStartupAsDouble < fogStart)
+            yield return null;
+
+        float fogAmount = 0;
+        double fogCoveredAt = 0;
+        if (!playbackFailed)
+        {
+            dancer.isLooping = false;
+            for (float elapsed = 0; elapsed < FogFadeSeconds && !playbackFailed;)
+            {
+                fogAmount = Mathf.SmoothStep(0, 1, elapsed / FogFadeSeconds);
+                SetPerformanceFog(fogAmount);
+                yield return null;
+                // Keep a stalled frame from skipping a visible part of the buildup.
+                elapsed += Mathf.Min(Time.unscaledDeltaTime, .1f);
+            }
+            if (!playbackFailed)
+            {
+                fogAmount = 1;
+                SetPerformanceFog(fogAmount);
+                fogCoveredAt = Time.realtimeSinceStartupAsDouble;
+                // Present a fully covered frame before removing the dancer.
+                yield return null;
+                RenderSettings.fogDensity = PeakFogDensity;
+            }
         }
+
+        // Swap the dancer and chada while the foreground fog is opaque.
         music.Stop();
-        float revealDensity=RenderSettings.fogDensity;
-        screen.enabled=false;
+        screen.enabled = false;
         dancer.Stop();
         var deck=GameObject.Find("Stage deck").GetComponent<Collider>().bounds;
         BuildCrown(new Vector3(transform.position.x,deck.max.y+.012f,transform.position.z));
         crown.GetComponent<XRSimpleInteractable>().enabled=false;
+
+        while (fogAmount == 1 && Time.realtimeSinceStartupAsDouble - fogCoveredAt < FogHoldSeconds)
+            yield return null;
+
+        float revealDensity = RenderSettings.fogDensity;
+        float revealAmount = fogAmount;
+        if (revealAmount > 0)
+        {
+            double clearStarted = Time.realtimeSinceStartupAsDouble;
+            for (float elapsed = 0; elapsed < FogFadeSeconds;
+                elapsed = (float)(Time.realtimeSinceStartupAsDouble - clearStarted))
+            {
+                float clear = Mathf.SmoothStep(0, 1, elapsed / FogFadeSeconds);
+                performanceFogMaterial.SetFloat("_Amount", revealAmount * (1 - clear));
+                RenderSettings.fogDensity = Mathf.Lerp(revealDensity, ClearedFogDensity, clear);
+                yield return null;
+            }
+        }
+        ClearPerformanceFog();
+        RenderSettings.fogDensity = ClearedFogDensity;
+        yield return new WaitForSeconds(.75f);
+
         var stageLights = FindObjectsByType<Light>();
         var levels = System.Array.ConvertAll(stageLights, light => light.intensity);
         var sun = new GameObject("Dawn sunlight").AddComponent<Light>();
@@ -162,7 +208,6 @@ public sealed class TheaterStory : MonoBehaviour
             RenderSettings.ambientEquatorColor=Color.Lerp(night,horizon,Mathf.InverseLerp(.08f,.75f,t));
             RenderSettings.ambientSkyColor=Color.Lerp(night,goldLight,Mathf.InverseLerp(.24f,1,t));
             sun.color=horizon;
-            float clear=Mathf.SmoothStep(0,1,Mathf.Clamp01(elapsedDawn/1.65f));
             foreach(var beam in windows)
             {
                 beam.transform.rotation=Quaternion.LookRotation(new Vector3(-1,-.85f+.65f*t,.23f));
@@ -170,7 +215,6 @@ public sealed class TheaterStory : MonoBehaviour
                 beam.intensity=8*t;
                 beam.transform.parent.GetComponent<Renderer>().sharedMaterial.color=Color.Lerp(night,new Color(1,.86f,.66f),t);
             }
-            RenderSettings.fogDensity = Mathf.Lerp(revealDensity,.008f,clear);
             RenderSettings.fogColor = horizon;
             for (int i=0;i<stageLights.Length;i++)
                 if (stageLights[i]) stageLights[i].intensity = levels[i]*(1-t);
@@ -181,7 +225,38 @@ public sealed class TheaterStory : MonoBehaviour
         crown.GetComponent<XRSimpleInteractable>().enabled=true;
     }
 
-    void CompleteDance(VideoPlayer source) => completedPasses++;
+    void SetPerformanceFog(float amount)
+    {
+        if (!performanceFog)
+        {
+            performanceFogMaterial = new Material(Resources.Load<Shader>("TheaterPerformanceFog"));
+            performanceFog = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            performanceFog.name = "Performance fog";
+            performanceFog.transform.SetParent(viewer.transform, false);
+            performanceFog.transform.localScale = Vector3.one * Mathf.Max(2, viewer.nearClipPlane * 4);
+            Destroy(performanceFog.GetComponent<Collider>());
+            var fogRenderer = performanceFog.GetComponent<MeshRenderer>();
+            fogRenderer.sharedMaterial = performanceFogMaterial;
+            fogRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            fogRenderer.receiveShadows = false;
+            performanceFogMaterial.SetColor("_FogColor", RenderSettings.fogColor);
+        }
+        performanceFogMaterial.SetFloat("_Amount", amount);
+    }
+
+    void ClearPerformanceFog()
+    {
+        if (performanceFog) Destroy(performanceFog);
+        if (performanceFogMaterial) Destroy(performanceFogMaterial);
+        performanceFog = null;
+        performanceFogMaterial = null;
+    }
+
+    void CompleteDance(VideoPlayer source)
+    {
+        if (++completedPasses == 1)
+            secondDanceStarted = Time.realtimeSinceStartupAsDouble;
+    }
     void VideoError(VideoPlayer source,string message) => playbackFailed = true;
 
     void BuildCrown(Vector3 location)
@@ -330,6 +405,7 @@ public sealed class TheaterStory : MonoBehaviour
 
     void OnDestroy()
     {
+        ClearPerformanceFog();
         if (dancer) { dancer.loopPointReached -= CompleteDance; dancer.errorReceived -= VideoError; }
         if (gold) Destroy(gold);
     }
